@@ -46,14 +46,20 @@ jobs:
               exit 0
               ;;
           esac
-          still_head=$(gh api "repos/$REPO/pulls?state=open&head=$OWNER:$BRANCH" --jq 'length')
-          still_base=$(gh api "repos/$REPO/pulls?state=open&base=$BRANCH" --jq 'length')
+          # Pass the branch as form fields so gh encodes it safely in the query.
+          still_head=$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$OWNER:$BRANCH" --jq 'length')
+          still_base=$(gh api -X GET "repos/$REPO/pulls" -f state=open -f base="$BRANCH" --jq 'length')
           if [ "$still_head" != "0" ] || [ "$still_base" != "0" ]; then
             echo "Another open pull request still uses $BRANCH, so it is kept."
             exit 0
           fi
-          if gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" > /dev/null; then
+          # Encode special characters in the branch name, but keep its slashes.
+          ref_path=$(jq -rn --arg b "$BRANCH" '$b | @uri | gsub("%2F"; "/")')
+          if out=$(gh api -X DELETE "repos/$REPO/git/refs/heads/$ref_path" 2>&1); then
             echo "Deleted merged branch $BRANCH."
-          else
+          elif printf '%s' "$out" | grep -q "Reference does not exist"; then
             echo "Branch $BRANCH was already gone."
+          else
+            echo "::error::Could not delete branch $BRANCH: $out"
+            exit 1
           fi
